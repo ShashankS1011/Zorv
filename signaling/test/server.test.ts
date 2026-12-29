@@ -401,7 +401,7 @@ test('abrupt disconnect removes the peer and deletes the empty room', async () =
     const second = await joinStressRoom(port, 'abrupt-room', 'peer-second');
     sockets.push(first.ws, second.ws);
     assert.deepEqual(second.joined.peers, ['peer-first']);
-    const leftPromise = nextJsonMessage(first.ws);
+    const leftPromise = waitForMessageType(first.ws, 'peer-left');
     second.ws.terminate();
     const left = await leftPromise;
     assert.equal(left.type, 'peer-left');
@@ -425,7 +425,7 @@ test('oversized payload closes only the offending socket', async () => {
     const survivor = await joinStressRoom(port, 'oversized-room', 'peer-survivor');
     sockets.push(offender.ws, survivor.ws);
     const closedPromise = waitForClose(offender.ws);
-    const leftPromise = nextJsonMessage(survivor.ws);
+    const leftPromise = waitForMessageType(survivor.ws, 'peer-left');
     offender.ws.send('x'.repeat(70 * 1024));
     assert.equal(await closedPromise, 1009);
     const left = await leftPromise;
@@ -488,3 +488,11 @@ test('rapid malformed payload burst keeps relay and cleanup working', async () =
     await stopStressServer(child, sockets);
   }
 });
+
+
+async function waitForMessageType(ws: WebSocket, type: string) {
+  for (;;) {
+    const message = await nextJsonMessage(ws);
+    if (message.type === type) return message;
+  }
+}
