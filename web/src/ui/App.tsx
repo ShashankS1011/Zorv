@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { getOrCreateRoomKeyStateFromHash, type RoomKeyStatus } from '../net/crypto';
 import { P2PTransport, type TrafficEvent, type TransportMode } from '../net/transport';
 import type { DocStats, WorkerRequest, WorkerResponse } from '../worker/crdt.worker';
-import { appendDelta, clearRoom, listRooms, loadRoomState, PersistenceSession, saveSnapshot } from '../worker/persistence';
+import { appendDelta, clearRoom, listRooms, loadRoomState, PersistenceSession, saveSnapshot, formatStorageQuotaWarning, StorageQuotaMonitor } from '../worker/persistence';
 import { EditorPane, type EditorPaneHandle, type LocalTextChange, type RemotePeerCursor } from './EditorPane';
 import { InspectorPanel } from './InspectorPanel';
 import { MarkdownPreview } from './MarkdownPreview';
@@ -305,7 +305,7 @@ export function App() {
       const session = persistenceRef.current;
       if (!session) return;
       await session.run(async () => {
-        const { recordId, shouldCompact } = await appendDelta(roomId, delta, cryptoKeyRef.current);
+        const { recordId, quota, shouldCompact } = await appendDelta(roomId, delta, cryptoKeyRef.current); if (quota?.shouldCompact) setStorageWarning(formatStorageQuotaWarning(quota));
         if (recordId >= 0) {
           knownOpIdsRef.current.add(recordId);
         }
@@ -318,7 +318,7 @@ export function App() {
   );
 
   useEffect(() => {
-    const worker = new Worker(new URL('../worker/crdt.worker.ts', import.meta.url), {
+    { const monitor = new StorageQuotaMonitor((quota) => { if (quota.shouldCompact) { setStorageWarning(formatStorageQuotaWarning(quota)); persistenceRef.current?.scheduleSnapshot(compact); } }); monitor.start(); const stopMonitor = () => monitor.stop(); void stopMonitor; } const worker = new Worker(new URL('../worker/crdt.worker.ts', import.meta.url), {
       type: 'module',
     });
     workerRef.current = worker;
