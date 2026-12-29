@@ -1450,7 +1450,7 @@ void test_incremental_delta_malformed_fuzz(TestRunner& tr) {
 
 }
 
-int main() {
+void test_format_header_forward_compatibility(TestRunner& tr) { YataDoc src(42); src.local_insert(0, "hello"); auto snap = src.compact_snapshot(); CHECK(tr, snap.size() > 8 && snap[0] == 0x5AU && snap[1] == 0x53U && snap[2] == 2 && snap[3] == 2 && snap[6] == 8 && snap[7] == 0); YataDoc dst(43); CHECK(tr, dst.apply_compact_snapshot(snap)); CHECK(tr, dst.get_text() == "hello"); std::vector<uint8_t> legacy = {0x5AU, 0x53U, 0x01U}; legacy.insert(legacy.end(), snap.begin() + 8, snap.end()); YataDoc legacy_dst(44); CHECK(tr, legacy_dst.apply_compact_snapshot(legacy)); CHECK(tr, legacy_dst.get_text() == "hello"); auto future = snap; future[2] = 3; future[4] = 0x00; future[5] = 0x80; future[6] = 10; future.insert(future.begin() + 8, {0xAAU, 0xBBU}); YataDoc future_dst(45); CHECK(tr, future_dst.apply_compact_snapshot(future)); CHECK(tr, future_dst.get_text() == "hello"); auto unsupported = future; unsupported[3] = 3; YataDoc unsupported_dst(46); CHECK(tr, !unsupported_dst.apply_compact_snapshot(unsupported)); auto truncated = snap; truncated[6] = 0xFF; truncated[7] = 0xFF; YataDoc truncated_dst(47); CHECK(tr, !truncated_dst.apply_compact_snapshot(truncated)); auto delta = crdt::codec::encode_delta(src, StateVector{}); CHECK(tr, delta.size() > 8 && delta[0] == 0x5AU && delta[1] == 0x44U && delta[2] == 1 && delta[3] == 1); YataDoc delta_dst(48); CHECK(tr, crdt::codec::apply_delta(delta_dst, delta)); CHECK(tr, delta_dst.get_text() == "hello"); std::vector<uint8_t> legacy_delta(delta.begin() + 8, delta.end()); YataDoc legacy_delta_dst(49); CHECK(tr, crdt::codec::apply_delta(legacy_delta_dst, legacy_delta)); auto future_delta = delta; future_delta[2] = 2; future_delta[6] = 10; future_delta.insert(future_delta.begin() + 8, {0x01U, 0x02U}); YataDoc future_delta_dst(50); CHECK(tr, crdt::codec::apply_delta(future_delta_dst, future_delta)); auto unsupported_delta = delta; unsupported_delta[3] = 2; YataDoc unsupported_delta_dst(51); CHECK(tr, !crdt::codec::apply_delta(unsupported_delta_dst, unsupported_delta)); } int main() {
     auto start = std::chrono::steady_clock::now();
     TestRunner tr;
 
@@ -1467,7 +1467,7 @@ int main() {
     tr.run("rich_text_marks", [&] { test_rich_text_marks(tr); });
     tr.run("mark_range_splitting", [&] { test_mark_range_splitting(tr); });
     tr.run("mark_concurrent_convergence", [&] { test_mark_concurrent_convergence(tr); });
-    tr.run("compact_snapshot_pruning", [&] { test_compact_snapshot_pruning(tr); });
+    tr.run("compact_snapshot_pruning", [&] { test_compact_snapshot_pruning(tr); }); tr.run("format_header_forward_compatibility", [&] { test_format_header_forward_compatibility(tr); });
     tr.run("tombstone_compaction_frontier_gate", [&] { test_tombstone_compaction_frontier_gate(tr); });
     tr.run("tombstone_compaction_preserves_sec", [&] { test_tombstone_compaction_preserves_sec(tr); });
     tr.run("fuzz_tombstone_compaction_convergence", [&] { test_fuzz_tombstone_compaction_convergence(tr); });
