@@ -1063,9 +1063,9 @@ std::vector<uint8_t> YataDoc::compact_snapshot_at(const StateVector& safe_fronti
     }
 
     std::vector<uint8_t> out;
-    out.push_back(0x5AU);
-    out.push_back(0x53U);
-    out.push_back(0x01U);
+    crdt::codec::write_format_header(out, 0x53U, crdt::codec::kSnapshotVersion, crdt::codec::kSnapshotMinReaderVersion);
+    
+    
 
     std::vector<uint8_t> sv_bytes = crdt::codec::encode_state_vector(state_vector_);
     crdt::codec::write_varint_u64(out, static_cast<uint64_t>(sv_bytes.size()));
@@ -1090,10 +1090,10 @@ bool YataDoc::apply_compact_snapshot(std::span<const uint8_t> data) {
     if (total_blocks_ > 0 || !state_vector_.empty()) {
         return false;
     }
-    if (data.size() < 3 || data[0] != 0x5AU || data[1] != 0x53U || data[2] != 0x01U) {
+    std::size_t payload_offset = 3; if (data.size() >= 3 && data[0] == 0x5AU && data[1] == 0x53U && data[2] != 0x01U) { crdt::codec::FormatHeader header; if (!crdt::codec::parse_format_header(data, 0x53U, crdt::codec::kSnapshotVersion, header, payload_offset)) return false; } else if (data.size() < 3 || data[0] != 0x5AU || data[1] != 0x53U || data[2] != 0x01U) {
         return false;
     }
-    data = data.subspan(3);
+    data = data.subspan(payload_offset);
 
     uint64_t sv_len = 0;
     if (!crdt::codec::read_varint_u64(data, sv_len) || sv_len > data.size()) {
