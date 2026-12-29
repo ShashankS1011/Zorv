@@ -1347,8 +1347,8 @@ void test_incremental_delta_compactness_and_roundtrip(TestRunner& tr) {
     }
     auto full_a = crdt::codec::encode_delta(a, StateVector{});
     CHECK(tr, full_a.size() >= 2);
-    CHECK(tr, full_a[0] == crdt::codec::kCodecVersion);
-    CHECK(tr, full_a[1] == static_cast<uint8_t>(crdt::codec::ContainerTag::DocDelta));
+    CHECK(tr, full_a[8] == crdt::codec::kCodecVersion);
+    CHECK(tr, full_a[9] == static_cast<uint8_t>(crdt::codec::ContainerTag::DocDelta));
 
     std::vector<Operation> missing = a.collect_missing_inserts(StateVector{});
     size_t legacy_bytes = 2;
