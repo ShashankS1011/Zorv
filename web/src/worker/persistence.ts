@@ -6,7 +6,7 @@ const STORE_OPS = 'ops';
 const STORE_SNAPSHOTS = 'snapshots';
 const INDEX_BY_ROOM = 'byRoom';
 
-export const COMPACTION_INTERVAL_OPS = 500;
+export const COMPACTION_INTERVAL_OPS = 500; export const COMPACTION_INTERVAL_BYTES = 1024 * 1024; export const STORAGE_QUOTA_WARNING_RATIO = 0.8; export const STORAGE_QUOTA_CRITICAL_RATIO = 0.95; export const STORAGE_QUOTA_CHECK_INTERVAL_MS = 60_000; export const STORAGE_QUOTA_CHECK_INTERVAL_OPS = 100;  export type StorageQuotaLevel = 'ok' | 'warning' | 'critical' | 'unknown';  export interface StorageQuotaInfo {   usage: number | null;   quota: number | null;   usageRatio: number | null;   level: StorageQuotaLevel;   shouldCompact: boolean; }  export interface StorageManagerLike {   estimate(): Promise<{ usage?: number; quota?: number }>; }  export interface CompactionThresholds {   maxOps?: number;   maxBytes?: number;   storage?: StorageManagerLike | null; }  const UNKNOWN_QUOTA: StorageQuotaInfo = {   usage: null,   quota: null,   usageRatio: null,   level: 'unknown',   shouldCompact: false, };  export function classifyStorageQuota(usage?: number, quota?: number): StorageQuotaInfo {   if (usage === undefined || quota === undefined || !Number.isFinite(usage) || !Number.isFinite(quota) || quota <= 0 || usage < 0) {     return { ...UNKNOWN_QUOTA };   }   const usageRatio = usage / quota;   const level: StorageQuotaLevel =     usageRatio >= STORAGE_QUOTA_CRITICAL_RATIO ? 'critical' : usageRatio >= STORAGE_QUOTA_WARNING_RATIO ? 'warning' : 'ok';   return { usage, quota, usageRatio, level, shouldCompact: level !== 'ok' }; }  export async function getStorageQuota(storage?: StorageManagerLike | null): Promise<StorageQuotaInfo> {   const manager = storage === undefined ? globalThis.navigator?.storage : storage;   if (!manager?.estimate) return { ...UNKNOWN_QUOTA };   try {     const estimate = await manager.estimate();     return classifyStorageQuota(estimate.usage, estimate.quota);   } catch {     return { ...UNKNOWN_QUOTA };   } }  export function formatStorageQuotaWarning(info: StorageQuotaInfo): string {   if (info.usageRatio === null || !info.shouldCompact) return '';   const percent = Math.round(info.usageRatio * 100);   return `Local storage is ${percent}% full. Compaction has been scheduled to free space.`; }  export class StorageQuotaMonitor {   private timer: ReturnType<typeof setInterval> | undefined;   private checking = false;    constructor(     private readonly onQuota: (info: StorageQuotaInfo) => void,     private readonly intervalMs: number = STORAGE_QUOTA_CHECK_INTERVAL_MS,     private readonly storage?: StorageManagerLike | null,   ) {}    async checkNow(): Promise<StorageQuotaInfo | null> {     if (this.checking) return null;     this.checking = true;     try {       const info = await getStorageQuota(this.storage);       this.onQuota(info);       return info;     } finally {       this.checking = false;     }   }    start(): void {     if (this.timer !== undefined) return;     void this.checkNow();     this.timer = setInterval(() => void this.checkNow(), this.intervalMs);   }    stop(): void {     clearInterval(this.timer);     this.timer = undefined;   } }  export function shouldCompactDelta(   opCount: number,   deltaBytes: number,   quota: StorageQuotaInfo | null,   thresholds: CompactionThresholds = {}, ): boolean {   return (     opCount >= (thresholds.maxOps ?? COMPACTION_INTERVAL_OPS) ||     deltaBytes >= (thresholds.maxBytes ?? COMPACTION_INTERVAL_BYTES) ||     (quota?.shouldCompact ?? false)   ); }
 
 interface OpRecord {
   id?: number;
@@ -30,7 +30,7 @@ export interface RoomPersistedState {
   decryptFailures: number;
 }
 
-export interface AppendDeltaResult {
+export interface AppendDeltaResult { deltaBytes: number; quota: StorageQuotaInfo | null;
   recordId: number;
   opCount: number;
   shouldCompact: boolean;
@@ -128,9 +128,9 @@ export async function appendDelta(
   roomId: string,
   bytes: Uint8Array,
   cryptoKey?: CryptoKey | null,
-): Promise<AppendDeltaResult> {
+thresholds: CompactionThresholds = {}, ): Promise<AppendDeltaResult> {
   if (bytes.byteLength === 0) {
-    return { recordId: -1, opCount: 0, shouldCompact: false };
+    return { recordId: -1, opCount: 0, deltaBytes: 0, quota: null, shouldCompact: false };
   }
   if (cryptoKey === null) {
     throw new Error('Refusing to persist unencrypted delta without an active room key');
@@ -146,13 +146,13 @@ export async function appendDelta(
     createdAt: Date.now(),
   };
   const addedKey = await requestToPromise(opsStore.add(record));
-  const opCount = await requestToPromise(opsStore.index(INDEX_BY_ROOM).count(IDBKeyRange.only(roomId)));
+  const roomOps = await requestToPromise(opsStore.index(INDEX_BY_ROOM).getAll(IDBKeyRange.only(roomId)) as IDBRequest<OpRecord[]>); const opCount = roomOps.length; const deltaBytes = roomOps.reduce((total, op) => total + new Uint8Array(op.bytes).byteLength, 0); const maxOps = thresholds.maxOps ?? COMPACTION_INTERVAL_OPS; const maxBytes = thresholds.maxBytes ?? COMPACTION_INTERVAL_BYTES;
   await transactionDone(tx);
 
   return {
     recordId: typeof addedKey === 'number' ? addedKey : -1,
     opCount,
-    shouldCompact: opCount >= COMPACTION_INTERVAL_OPS,
+    deltaBytes, quota: opCount % STORAGE_QUOTA_CHECK_INTERVAL_OPS === 0 || opCount >= maxOps || deltaBytes >= maxBytes ? await getStorageQuota(thresholds.storage) : null, shouldCompact: shouldCompactDelta(opCount, deltaBytes, opCount % STORAGE_QUOTA_CHECK_INTERVAL_OPS === 0 || opCount >= maxOps || deltaBytes >= maxBytes ? await getStorageQuota(thresholds.storage) : null, thresholds),
   };
 }
 
