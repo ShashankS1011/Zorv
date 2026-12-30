@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocket } from 'ws';
+import { WebSocket, type RawData } from 'ws';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serverEntry = resolve(__dirname, '../dist/server.js');
@@ -491,11 +491,21 @@ test('rapid malformed payload burst keeps relay and cleanup working', async () =
 });
 
 
-async function waitForMessageType(ws: WebSocket, type: string) {
-  for (;;) {
-    const message = await nextJsonMessage(ws);
-    if (message.type === type) return message;
-  }
+function waitForMessageType(ws: WebSocket, type: string): Promise<Record<string, unknown>> {
+  return new Promise((resolveMsg, rejectMsg) => {
+    const timer = setTimeout(() => {
+      ws.off('message', onMessage);
+      rejectMsg(new Error('Timed out waiting for WS message type ' + type));
+    }, 3000);
+    function onMessage(raw: RawData) {
+      const message = JSON.parse(raw.toString()) as Record<string, unknown>;
+      if (message.type !== type) return;
+      clearTimeout(timer);
+      ws.off('message', onMessage);
+      resolveMsg(message);
+    }
+    ws.on('message', onMessage);
+  });
 }
 
 const TEST_AUTH_SECRET = 'signaling-test-secret';
@@ -709,7 +719,10 @@ test('authenticated client cannot switch to an unauthorized room', { timeout: 10
     assert.match(metrics, /zorv_signaling_active_rooms 0\n/);
     assert.match(metrics, /zorv_signaling_connected_peers 0\n/);
   } finally {
-    ws?.terminate(); child.kill('SIGTERM'); } }); }
+    ws?.terminate();
+    child.kill('SIGTERM');
+  }
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   test(`signaling server shuts down cleanly on ${signal} and closes active WebSocket clients with 1001`, async () => {
