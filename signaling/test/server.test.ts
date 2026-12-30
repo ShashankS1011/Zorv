@@ -271,7 +271,12 @@ async function startStressServer(env: Record<string, string> = {}) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  await waitForHealth(port);
+  try {
+    await waitForHealth(port);
+  } catch (error) {
+    await stopStressServer(child);
+    throw error;
+  }
   return { port, child };
 }
 
