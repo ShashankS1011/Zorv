@@ -1,12 +1,12 @@
 import { decryptFramePayload, encryptFramePayload } from '../net/crypto.js';
 
 const DB_NAME = 'crdt-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_OPS = 'ops';
-const STORE_SNAPSHOTS = 'snapshots';
+const STORE_SNAPSHOTS = 'snapshots';const STORE_ROOM_STATS = 'roomStats';
 const INDEX_BY_ROOM = 'byRoom';
 
-export const COMPACTION_INTERVAL_OPS = 500; export const COMPACTION_INTERVAL_BYTES = 1024 * 1024; export const STORAGE_QUOTA_WARNING_RATIO = 0.8; export const STORAGE_QUOTA_CRITICAL_RATIO = 0.95; export const STORAGE_QUOTA_CHECK_INTERVAL_MS = 60_000; export const STORAGE_QUOTA_CHECK_INTERVAL_OPS = 100;  export type StorageQuotaLevel = 'ok' | 'warning' | 'critical' | 'unknown';  export interface StorageQuotaInfo {   usage: number | null;   quota: number | null;   usageRatio: number | null;   level: StorageQuotaLevel;   shouldCompact: boolean; }  export interface StorageManagerLike {   estimate(): Promise<{ usage?: number; quota?: number }>; }  export interface CompactionThresholds {   maxOps?: number;   maxBytes?: number;   storage?: StorageManagerLike | null; }  const UNKNOWN_QUOTA: StorageQuotaInfo = {   usage: null,   quota: null,   usageRatio: null,   level: 'unknown',   shouldCompact: false, };  export function classifyStorageQuota(usage?: number, quota?: number): StorageQuotaInfo {   if (usage === undefined || quota === undefined || !Number.isFinite(usage) || !Number.isFinite(quota) || quota <= 0 || usage < 0) {     return { ...UNKNOWN_QUOTA };   }   const usageRatio = usage / quota;   const level: StorageQuotaLevel =     usageRatio >= STORAGE_QUOTA_CRITICAL_RATIO ? 'critical' : usageRatio >= STORAGE_QUOTA_WARNING_RATIO ? 'warning' : 'ok';   return { usage, quota, usageRatio, level, shouldCompact: level !== 'ok' }; }  export async function getStorageQuota(storage?: StorageManagerLike | null): Promise<StorageQuotaInfo> {   const manager = storage === undefined ? globalThis.navigator?.storage : storage;   if (!manager?.estimate) return { ...UNKNOWN_QUOTA };   try {     const estimate = await manager.estimate();     return classifyStorageQuota(estimate.usage, estimate.quota);   } catch {     return { ...UNKNOWN_QUOTA };   } }  export function formatStorageQuotaWarning(info: StorageQuotaInfo): string {   if (info.usageRatio === null || !info.shouldCompact) return '';   const percent = Math.round(info.usageRatio * 100);   return `Local storage is ${percent}% full. Compaction has been scheduled to free space.`; }  export class StorageQuotaMonitor {   private timer: ReturnType<typeof setInterval> | undefined;   private checking = false;    constructor(     private readonly onQuota: (info: StorageQuotaInfo) => void,     private readonly intervalMs: number = STORAGE_QUOTA_CHECK_INTERVAL_MS,     private readonly storage?: StorageManagerLike | null,   ) {}    async checkNow(): Promise<StorageQuotaInfo | null> {     if (this.checking) return null;     this.checking = true;     try {       const info = await getStorageQuota(this.storage);       this.onQuota(info);       return info;     } finally {       this.checking = false;     }   }    start(): void {     if (this.timer !== undefined) return;     void this.checkNow();     this.timer = setInterval(() => void this.checkNow(), this.intervalMs);   }    stop(): void {     clearInterval(this.timer);     this.timer = undefined;   } }  export function shouldCompactDelta(   opCount: number,   deltaBytes: number,   quota: StorageQuotaInfo | null,   thresholds: CompactionThresholds = {}, ): boolean {   return (     opCount >= (thresholds.maxOps ?? COMPACTION_INTERVAL_OPS) ||     deltaBytes >= (thresholds.maxBytes ?? COMPACTION_INTERVAL_BYTES) ||     (quota?.shouldCompact ?? false)   ); }
+export const COMPACTION_INTERVAL_OPS = 500; export const COMPACTION_INTERVAL_BYTES = 1024 * 1024; export const STORAGE_QUOTA_WARNING_RATIO = 0.8; export const STORAGE_QUOTA_CRITICAL_RATIO = 0.95; export const STORAGE_QUOTA_CHECK_INTERVAL_MS = 60_000; export const STORAGE_QUOTA_CHECK_INTERVAL_OPS = 100;  export type StorageQuotaLevel = 'ok' | 'warning' | 'critical' | 'unknown';  export interface StorageQuotaInfo {   usage: number | null;   quota: number | null;   usageRatio: number | null;   level: StorageQuotaLevel;   shouldCompact: boolean; }  export interface StorageManagerLike {   estimate(): Promise<{ usage?: number; quota?: number }>; }  export interface CompactionThresholds {   maxOps?: number;   maxBytes?: number;   storage?: StorageManagerLike | null; }  const UNKNOWN_QUOTA: StorageQuotaInfo = {   usage: null,   quota: null,   usageRatio: null,   level: 'unknown',   shouldCompact: false, };  export function classifyStorageQuota(usage?: number, quota?: number): StorageQuotaInfo {   if (usage === undefined || quota === undefined || !Number.isFinite(usage) || !Number.isFinite(quota) || quota <= 0 || usage < 0) {     return { ...UNKNOWN_QUOTA };   }   const usageRatio = usage / quota;   const level: StorageQuotaLevel =     usageRatio >= STORAGE_QUOTA_CRITICAL_RATIO ? 'critical' : usageRatio >= STORAGE_QUOTA_WARNING_RATIO ? 'warning' : 'ok';   return { usage, quota, usageRatio, level, shouldCompact: level !== 'ok' }; }  export async function getStorageQuota(storage?: StorageManagerLike | null): Promise<StorageQuotaInfo> {   const manager = storage === undefined ? globalThis.navigator?.storage : storage;   if (!manager?.estimate) return { ...UNKNOWN_QUOTA };   try {     const estimate = await manager.estimate();     return classifyStorageQuota(estimate.usage, estimate.quota);   } catch {     return { ...UNKNOWN_QUOTA };   } }  export function formatStorageQuotaWarning(info: StorageQuotaInfo): string {   if (info.usageRatio === null || !info.shouldCompact) return '';   const percent = Math.round(info.usageRatio * 100);   return `Local storage is ${percent}% full. Compaction has been scheduled to free space.`; }  export class StorageQuotaMonitor {   private timer: ReturnType<typeof setInterval> | undefined;   private checking = false; private stopped = false;    constructor(     private readonly onQuota: (info: StorageQuotaInfo) => void,     private readonly intervalMs: number = STORAGE_QUOTA_CHECK_INTERVAL_MS,     private readonly storage?: StorageManagerLike | null,   ) {}    async checkNow(): Promise<StorageQuotaInfo | null> {     if (this.checking) return null;     this.checking = true;     try {       const info = await getStorageQuota(this.storage);       this.onQuota(info);       return info;     } finally {       this.checking = false;     }   }    start(): void { this.stopped = false;     if (this.timer !== undefined) return;     void this.checkNow();     this.timer = setInterval(() => void this.checkNow(), this.intervalMs);   }    stop(): void { this.stopped = true;     clearInterval(this.timer);     this.timer = undefined;   } }  export function shouldCompactDelta(   opCount: number,   deltaBytes: number,   quota: StorageQuotaInfo | null,   thresholds: CompactionThresholds = {}, ): boolean {   return (     opCount >= (thresholds.maxOps ?? COMPACTION_INTERVAL_OPS) ||     deltaBytes >= (thresholds.maxBytes ?? COMPACTION_INTERVAL_BYTES) ||     (quota?.shouldCompact ?? false)   ); }
 
 interface OpRecord {
   id?: number;
@@ -22,7 +22,7 @@ interface SnapshotRecord {
   updatedAt: number;
 }
 
-export interface RoomPersistedState {
+interface RoomStatsRecord { roomId: string; deltaBytes: number; } export interface RoomPersistedState {
   snapshot: Uint8Array | null;
   undoState: Uint8Array | null;
   deltas: Uint8Array[];
@@ -58,7 +58,7 @@ function openDatabase(): Promise<IDBDatabase> {
         });
         opsStore.createIndex(INDEX_BY_ROOM, 'roomId', { unique: false });
       }
-      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+      if (!db.objectStoreNames.contains(STORE_ROOM_STATS)) { const statsStore = db.createObjectStore(STORE_ROOM_STATS, { keyPath: 'roomId' }); const upgradeTx = request.transaction; if (db.objectStoreNames.contains(STORE_OPS) && upgradeTx) { const totals = new Map<string, number>(); const cursorRequest = upgradeTx.objectStore(STORE_OPS).openCursor(); cursorRequest.onsuccess = () => { const cursor = cursorRequest.result; if (cursor) { const record = cursor.value as OpRecord; totals.set(record.roomId, (totals.get(record.roomId) ?? 0) + record.bytes.byteLength); cursor.continue(); } else { totals.forEach((deltaBytes, roomId) => statsStore.put({ roomId, deltaBytes })); } }; } } if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
         db.createObjectStore(STORE_SNAPSHOTS, { keyPath: 'roomId' });
       }
     };
@@ -137,8 +137,8 @@ thresholds: CompactionThresholds = {}, ): Promise<AppendDeltaResult> {
   }
   const storedBytes = cryptoKey ? await encryptFramePayload(cryptoKey, bytes) : bytes.slice();
   const db = await openDatabase();
-  const tx = db.transaction(STORE_OPS, 'readwrite');
-  const opsStore = tx.objectStore(STORE_OPS);
+  const tx = db.transaction([STORE_OPS, STORE_ROOM_STATS], 'readwrite');
+  const opsStore = tx.objectStore(STORE_OPS); const statsStore = tx.objectStore(STORE_ROOM_STATS);
 
   const record: OpRecord = {
     roomId,
@@ -146,13 +146,13 @@ thresholds: CompactionThresholds = {}, ): Promise<AppendDeltaResult> {
     createdAt: Date.now(),
   };
   const addedKey = await requestToPromise(opsStore.add(record));
-  const roomOps = await requestToPromise(opsStore.index(INDEX_BY_ROOM).getAll(IDBKeyRange.only(roomId)) as IDBRequest<OpRecord[]>); const opCount = roomOps.length; const deltaBytes = roomOps.reduce((total, op) => total + new Uint8Array(op.bytes).byteLength, 0); const maxOps = thresholds.maxOps ?? COMPACTION_INTERVAL_OPS; const maxBytes = thresholds.maxBytes ?? COMPACTION_INTERVAL_BYTES;
+  const opCount = await requestToPromise(opsStore.index(INDEX_BY_ROOM).count(IDBKeyRange.only(roomId))); const existingStats = await requestToPromise(statsStore.get(roomId) as IDBRequest<RoomStatsRecord | undefined>); let deltaBytes: number; if (existingStats) { deltaBytes = existingStats.deltaBytes + storedBytes.byteLength; } else if (opCount > 1) { const roomOps = await requestToPromise(opsStore.index(INDEX_BY_ROOM).getAll(IDBKeyRange.only(roomId)) as IDBRequest<OpRecord[]>); deltaBytes = roomOps.reduce((total, op) => total + op.bytes.byteLength, 0); } else { deltaBytes = storedBytes.byteLength; } statsStore.put({ roomId, deltaBytes } satisfies RoomStatsRecord); const estimate = await getStorageQuota(thresholds.storage); const maxOps = thresholds.maxOps ?? COMPACTION_INTERVAL_OPS; const maxBytes = thresholds.maxBytes ?? COMPACTION_INTERVAL_BYTES; const quota = opCount % STORAGE_QUOTA_CHECK_INTERVAL_OPS === 0 || opCount >= maxOps || deltaBytes >= maxBytes ? estimate : null;
   await transactionDone(tx);
 
   return {
     recordId: typeof addedKey === 'number' ? addedKey : -1,
     opCount,
-    deltaBytes, quota: opCount % STORAGE_QUOTA_CHECK_INTERVAL_OPS === 0 || opCount >= maxOps || deltaBytes >= maxBytes ? await getStorageQuota(thresholds.storage) : null, shouldCompact: shouldCompactDelta(opCount, deltaBytes, opCount % STORAGE_QUOTA_CHECK_INTERVAL_OPS === 0 || opCount >= maxOps || deltaBytes >= maxBytes ? await getStorageQuota(thresholds.storage) : null, thresholds),
+    deltaBytes, quota, shouldCompact: shouldCompactDelta(opCount, deltaBytes, estimate, thresholds),
   };
 }
 
@@ -235,7 +235,7 @@ export async function saveSnapshot(
         : undoBytes.slice()
       : undefined;
   const db = await openDatabase();
-  const tx = db.transaction([STORE_SNAPSHOTS, STORE_OPS], 'readwrite');
+  const tx = db.transaction([STORE_SNAPSHOTS, STORE_OPS, STORE_ROOM_STATS], 'readwrite');
   const snapshotsStore = tx.objectStore(STORE_SNAPSHOTS);
   const opsStore = tx.objectStore(STORE_OPS);
 
@@ -255,7 +255,7 @@ export async function saveSnapshot(
     undoBytes: storedUndo,
     updatedAt: Date.now(),
   };
-  snapshotsStore.put(record);
+  tx.objectStore(STORE_ROOM_STATS).put({ roomId, deltaBytes: 0 } satisfies RoomStatsRecord); snapshotsStore.put(record);
   for (const key of existingKeys) {
     opsStore.delete(key);
   }
@@ -265,11 +265,11 @@ export async function saveSnapshot(
 
 export async function clearRoom(roomId: string): Promise<void> {
   const db = await openDatabase();
-  const tx = db.transaction([STORE_SNAPSHOTS, STORE_OPS], 'readwrite');
+  const tx = db.transaction([STORE_SNAPSHOTS, STORE_OPS, STORE_ROOM_STATS], 'readwrite');
   const snapshotsStore = tx.objectStore(STORE_SNAPSHOTS);
   const opsStore = tx.objectStore(STORE_OPS);
 
-  snapshotsStore.delete(roomId);
+  snapshotsStore.delete(roomId); tx.objectStore(STORE_ROOM_STATS).delete(roomId);
   await deleteOpsForRoomInTx(opsStore, roomId);
   await transactionDone(tx);
 }
