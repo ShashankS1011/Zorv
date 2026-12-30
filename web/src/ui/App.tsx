@@ -207,7 +207,7 @@ export function App() {
   const [remoteCursorsMap, setRemoteCursorsMap] = useState<Record<string, RemotePeerCursor>>({});
   const [cryptoKey, setCryptoKey] = useState<CryptoKey | null>(null);
   const [roomKeyStatus, setRoomKeyStatus] = useState<RoomKeyStatus>('active');
-  const [storageWarning, setStorageWarning] = useState('');
+  const [storageWarning, setStorageWarning] = useState(''); const [persistenceWarning, setPersistenceWarning] = useState('');
   const persistenceRef = useRef<PersistenceSession | null>(null);
   const [decryptFailures, setDecryptFailures] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
@@ -321,7 +321,7 @@ export function App() {
   );
 
   useEffect(() => {
-    { const monitor = new StorageQuotaMonitor((quota) => { if (quota.shouldCompact) { setStorageWarning(formatStorageQuotaWarning(quota)); persistenceRef.current?.scheduleSnapshot(compact); } }); monitor.start(); const stopMonitor = () => monitor.stop(); void stopMonitor; } const worker = new Worker(new URL('../worker/crdt.worker.ts', import.meta.url), {
+    const monitor = new StorageQuotaMonitor((quota) => { if (quota.shouldCompact) { setStorageWarning(formatStorageQuotaWarning(quota)); persistenceRef.current?.scheduleSnapshot(compact); } }); monitor.start(); const worker = new Worker(new URL('../worker/crdt.worker.ts', import.meta.url), {
       type: 'module',
     });
     workerRef.current = worker;
@@ -350,7 +350,7 @@ export function App() {
       pendingRef.current.clear();
     };
 
-    const session = new PersistenceSession(setStorageWarning, enqueue);
+    const session = new PersistenceSession(setPersistenceWarning, enqueue);
     persistenceRef.current = session;
     let cancelled = false;
 
@@ -419,7 +419,7 @@ export function App() {
     });
 
     return () => {
-      cancelled = true;
+      cancelled = true; monitor.stop();
       session.close();
       persistenceRef.current = null;
       worker.terminate();
@@ -941,7 +941,7 @@ export function App() {
         </div>
       </header>
 
-      {storageWarning && <div role="alert">{storageWarning}</div>}
+      {(persistenceWarning || storageWarning) && <div role="alert">{persistenceWarning || storageWarning}</div>}
 
       {copied && (
         <div className="room-link-toast" role="status" aria-live="polite">
