@@ -60,8 +60,7 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) { db.createObjectStore(STORE_SNAPSHOTS, { keyPath: 'roomId' }); } if (!db.objectStoreNames.contains(STORE_ROOM_STATS)) { const statsStore = db.createObjectStore(STORE_ROOM_STATS, { keyPath: 'roomId' }); const upgradeTx = request.transaction; if (db.objectStoreNames.contains(STORE_OPS) && upgradeTx) { const totals = new Map<string, number>(); const cursorRequest = upgradeTx.objectStore(STORE_OPS).openCursor(); cursorRequest.onsuccess = () => { const cursor = cursorRequest.result; if (cursor) { const record = cursor.value as OpRecord; totals.set(record.roomId, (totals.get(record.roomId) ?? 0) + record.bytes.byteLength); cursor.continue(); } else { totals.forEach((deltaBytes, roomId) => statsStore.put({ roomId, deltaBytes })); } }; } }
         
-      }
-    };
+       };
 
     request.onsuccess = () => {
       const db = request.result;
@@ -137,7 +136,7 @@ thresholds: CompactionThresholds = {}, ): Promise<AppendDeltaResult> {
   }
   const storedBytes = cryptoKey ? await encryptFramePayload(cryptoKey, bytes) : bytes.slice();
   const db = await openDatabase();
-  const tx = db.transaction([STORE_OPS, STORE_ROOM_STATS], 'readwrite'); const transactionPromise = transactionDone(tx);
+  const tx = db.transaction([STORE_OPS, STORE_ROOM_STATS], 'readwrite'); const transactionPromise = transactionDone(tx); void transactionPromise.catch(() => undefined);
   const opsStore = tx.objectStore(STORE_OPS); const statsStore = tx.objectStore(STORE_ROOM_STATS);
 
   const record: OpRecord = {
