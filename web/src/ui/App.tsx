@@ -321,7 +321,7 @@ export function App() {
   );
 
   useEffect(() => {
-    const monitor = new StorageQuotaMonitor((quota) => { if (quota.shouldCompact) { setStorageWarning(formatStorageQuotaWarning(quota)); persistenceRef.current?.scheduleSnapshot(compact); } else if (quota.level === 'ok') { setStorageWarning(null); } }); monitor.start(); const worker = new Worker(new URL('../worker/crdt.worker.ts', import.meta.url), {
+    const monitor = new StorageQuotaMonitor((quota) => { if (quota.shouldCompact) { setStorageWarning(formatStorageQuotaWarning(quota)); persistenceRef.current?.scheduleSnapshot(compact); } else if (quota.level === 'ok') { setStorageWarning(''); } }); monitor.start(); const worker = new Worker(new URL('../worker/crdt.worker.ts', import.meta.url), {
       type: 'module',
     });
     workerRef.current = worker;
